@@ -865,6 +865,7 @@ namespace DynamicBoneDistributionEditor
                     .Select(db => new KeyValuePair<string, DynamicBone>(db.gameObject.name, db))
                     .GroupBy(pair => pair.Key)
                     .Select(group => group.First().Value)
+                    .Take(1) // keep one edit group per accessory; prevents A12 nested accessories from sharing a DynamicBone
                     .ToList();
 
             else searchList = ChaControl.GetComponentsInChildren<DynamicBone>(true)?
