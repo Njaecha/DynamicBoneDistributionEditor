@@ -789,8 +789,10 @@ namespace DynamicBoneDistributionEditor
                     });
                 }
 
-                // get all dynamic bones under that accessory
-                List<DynamicBone> dynamicBones = accs.GetComponentsInChildren<DynamicBone>(true).ToList();
+                // get all dynamic bones under that accessory, excluding those owned by nested (A12 re-parented) accessories
+                List<DynamicBone> dynamicBones = accs.GetComponentsInChildren<DynamicBone>(true)
+                    .Where(db => db.GetComponentsInParent<ChaAccessoryComponent>(true).FirstOrDefault() == accs)
+                    .ToList();
                 DBDE.Logger.LogVerbose($"    Found DynamicBones ({accs.name}): {dynamicBones.Join(c =>  c.transform.name, " | ")}");
                 // remove any bones that have already been handled by children of the accessory
                 if (dynamicBonesHandledByChildAccessoryComponents.Any())
@@ -861,7 +863,9 @@ namespace DynamicBoneDistributionEditor
 
             List<DynamicBone> searchList;
             if (slot.HasValue) searchList = ChaControl.GetAccessoryComponent(slot.Value)?.GetComponentsInChildren<DynamicBone>(true)?
-                    .Where(db => db.m_Root && db.TryGetAccessoryQualifiedName(out string n) && n == identificationName)
+                    .Where(db => db.m_Root
+                              && db.GetComponentsInParent<ChaAccessoryComponent>(true).FirstOrDefault() == ChaControl.GetAccessoryComponent(slot.Value)
+                              && db.TryGetAccessoryQualifiedName(out string n) && n == identificationName)
                     .Select(db => new KeyValuePair<string, DynamicBone>(db.gameObject.name, db))
                     .GroupBy(pair => pair.Key)
                     .Select(group => group.First().Value)
