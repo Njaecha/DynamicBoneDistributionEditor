@@ -672,6 +672,7 @@ namespace DynamicBoneDistributionEditor
             db.ResetParticlesPosition(); // reset particle positions so that all particles are in their initial positions
             db.ApplyParticlesToTransforms(); // apply the reset particle positions to all transforms
             db.SetupParticles(); // ReSetup; this also sets the initial positions of the particles, hence the above
+            ParticleChainIntegrity.Prune(db); // drop particles absorbed from A12/AAAPK child accessories
             ReferMultiBoneFixToDynamicBone(db);
             MultiBoneFix(); // copy new values to other DynamicBones.
             DBDE.Logger.LogVerbose($"[{GetButtonName()}] Finished ReSetup");
