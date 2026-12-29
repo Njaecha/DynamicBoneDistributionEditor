@@ -400,28 +400,37 @@ namespace DynamicBoneDistributionEditor
 
         internal void ClothesChanged(GameObject clothGO)
         {
-            if (IsLoading) return;
+            if (IsLoading || !clothGO) return;
             DBDE.UI.UpdateUIWhileOpen = false;
-            
-            _dynamicBoneCache.Clear();
-            RefreshBoneList($"Clothes Changed (clothing part: {clothGO.name})");
 
-            List<DynamicBone> clothDBs = clothGO.GetComponentsInChildren<DynamicBone>(true).ToList();
-
-            if (DistributionEdits.ContainsKey(ChaControl.fileStatus.coordinateType))
+            try
             {
-                foreach (var edit in DistributionEdits[ChaControl.fileStatus.coordinateType])
+                _dynamicBoneCache.Clear();
+                RefreshBoneList($"Clothes Changed (clothing part: {clothGO.name})");
+
+                List<DynamicBone> clothDBs = clothGO.GetComponentsInChildren<DynamicBone>(true).Where(b => b && b.m_Root).ToList();
+
+                if (DistributionEdits.ContainsKey(ChaControl.fileStatus.coordinateType))
                 {
-                    DynamicBone db = clothDBs.Find(b => b.m_Root.name == edit.PrimaryDynamicBone.m_Root.name);
-                    if (db)
+                    foreach (var edit in DistributionEdits[ChaControl.fileStatus.coordinateType])
                     {
-                        edit.ReferInitialsToDynamicBone(db);
-                        edit.ApplyAll();
+                        DynamicBone primary = edit.PrimaryDynamicBone;
+                        DynamicBone db = primary && primary.m_Root
+                            ? clothDBs.Find(b => b.m_Root.name == primary.m_Root.name)
+                            : null;
+                        if (db)
+                        {
+                            edit.ReferInitialsToDynamicBone(db);
+                            edit.ApplyAll();
+                        }
+                        edit.UpdateActiveStack();
                     }
-                    edit.UpdateActiveStack();
                 }
             }
-            DBDE.UI.UpdateUIWhileOpen = true;
+            finally
+            {
+                DBDE.UI.UpdateUIWhileOpen = true;
+            }
         }
 
         internal void CoordinateChangeEvent()
