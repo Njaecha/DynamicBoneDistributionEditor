@@ -175,7 +175,7 @@ namespace DynamicBoneDistributionEditor
             if (DBEData != null && !Chainloader.PluginInfos.ContainsKey("com.deathweasel.bepinex.dynamicboneeditor"))
             {
                 if (DBDE.skipMigratedDbeDataWriteback != null && DBDE.skipMigratedDbeDataWriteback.Value)
-                    WriteUnmigratedDbeData();
+                    WriteUnmigratedDbeData(ACC);
                 else
                     WriteLegacyDbeData();
             }
@@ -189,12 +189,13 @@ namespace DynamicBoneDistributionEditor
         }
 
         /// <summary>
-        /// 只写回尚未在 LoadData 中迁移的坐标对应的 DBE 条目；已迁移坐标不写回，
-        /// 不做任何主动删除。DBE 数据解析失败时保守原样写回。
+        /// 逐条核对 DBE 条目是否真的已落成本次即将写出的 DBDE NEW FORMAT 数据，
+        /// 只有逐条确认迁移完成的条目才从 DBE 写回中剔除；其余一律原样写回。
+        /// 仅凭 _migratedDbeOutfits（LoadData 跑过的坐标）判断会把未迁完的兜底一起停写。
         /// </summary>
-        private void WriteUnmigratedDbeData()
+        private void WriteUnmigratedDbeData(Dictionary<int, List<KeyValuePair<KeyValuePair<int, string>, byte[]>>> ACC)
         {
-            if (_migratedDbeOutfits.Count == 0 || DBEData == null ||
+            if (DBEData == null ||
                 !DBEData.data.TryGetValue("AccessoryDynamicBoneData", out var raw) || !(raw is byte[] bytes))
             {
                 WriteLegacyDbeData();
@@ -214,7 +215,41 @@ namespace DynamicBoneDistributionEditor
                 return;
             }
 
-            var remaining = dbeItems.Where(d => !_migratedDbeOutfits.Contains(d.CoordinateIndex)).ToList();
+            // 收集本次保存中确实为 NEW FORMAT 的 DBDE 条目键（坐标/槽位/骨骼末段名）。
+            var migrated = new HashSet<string>();
+            foreach (var kv in ACC)
+            {
+                if (kv.Value == null) continue;
+                foreach (var entry in kv.Value)
+                {
+                    try
+                    {
+                        if (MessagePackSerializer.Deserialize<List<byte[]>>(entry.Value).Count != 1)
+                            continue; // OLD FORMAT 不算迁移完成
+                    }
+                    catch { continue; }
+                    string qName = entry.Key.Value;
+                    if (string.IsNullOrEmpty(qName)) continue;
+                    int slash = qName.LastIndexOf('/');
+                    string boneName = slash >= 0 ? qName.Substring(slash + 1) : qName;
+                    migrated.Add($"{kv.Key}/{entry.Key.Key}/{boneName}");
+                }
+            }
+
+            var remaining = new List<DynamicBoneData>();
+            var skippedOutfits = new HashSet<int>();
+            foreach (var d in dbeItems)
+            {
+                string key = $"{d.CoordinateIndex}/{d.Slot}/{d.BoneName}";
+                if (migrated.Contains(key))
+                {
+                    skippedOutfits.Add(d.CoordinateIndex);
+                }
+                else
+                {
+                    remaining.Add(d);
+                }
+            }
             int skipped = dbeItems.Count - remaining.Count;
             if (skipped == 0)
             {
@@ -224,16 +259,17 @@ namespace DynamicBoneDistributionEditor
 
             if (remaining.Count == 0)
             {
-                // 全部坐标已迁移：不再写回 DBE 扩展数据，也不主动删除任何数据
+                // 每一条 DBE 条目都已逐条确认存在对应 DBDE NEW FORMAT 数据：
+                // 不再写回 DBE 扩展数据，也不主动删除任何数据。
                 DBEData.data["AccessoryDynamicBoneData"] = MessagePackSerializer.Serialize(remaining);
                 DBEData = null;
-                DBDE.Logger.LogInfo($"[DBDE] Skipped DBE writeback for migrated outfit(s) [{string.Join(", ", _migratedDbeOutfits.OrderBy(c => c).Select(c => c.ToString()).ToArray())}]; {skipped} entries omitted.");
+                DBDE.Logger.LogInfo($"[DBDE] Skipped DBE writeback for migrated outfit(s) [{string.Join(", ", skippedOutfits.OrderBy(c => c).Select(c => c.ToString()).ToArray())}]; {skipped} entries omitted.");
                 return;
             }
 
             DBEData.data["AccessoryDynamicBoneData"] = MessagePackSerializer.Serialize(remaining);
             WriteLegacyDbeData();
-            DBDE.Logger.LogInfo($"[DBDE] Skipped DBE writeback for migrated outfit(s) [{string.Join(", ", _migratedDbeOutfits.OrderBy(c => c).Select(c => c.ToString()).ToArray())}]; {skipped} entries omitted, {remaining.Count} kept.");
+            DBDE.Logger.LogInfo($"[DBDE] Skipped DBE writeback for migrated outfit(s) [{string.Join(", ", skippedOutfits.OrderBy(c => c).Select(c => c.ToString()).ToArray())}]; {skipped} entries omitted, {remaining.Count} kept.");
         }
 
         public void ReloadCoordianteData()
