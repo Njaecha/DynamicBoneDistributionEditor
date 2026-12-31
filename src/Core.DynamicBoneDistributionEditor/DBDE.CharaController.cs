@@ -74,8 +74,9 @@ namespace DynamicBoneDistributionEditor
             DistributionEdits.Clear();
             DistributionEditsNotLoaded.Clear();
 
-            PluginData data = GetExtendedData();
-            PluginData DBE_data = DBEData = Chainloader.PluginInfos.ContainsKey("com.deathweasel.bepinex.dynamicboneeditor") ? null : ExtendedSave.GetExtendedDataById(MakerAPI.LastLoadedChaFile ?? ChaFileControl, "com.deathweasel.bepinex.dynamicboneeditor");
+            PluginData data = GetExtendedData() ?? new PluginData();
+            PluginData DBE_data = DBEData = ExtendedSave.GetExtendedDataById(MakerAPI.LastLoadedChaFile ?? ChaFileControl, "com.deathweasel.bepinex.dynamicboneeditor")
+                ?? ExtendedSave.GetExtendedDataById(ChaFileControl, "com.deathweasel.bepinex.dynamicboneeditor");
             if (data == null && DBE_data == null) return;
 
             if (data.data.TryGetValue("NonAccessoryBonesActive", out var nonAccessoryBonesActive) &&
@@ -139,15 +140,10 @@ namespace DynamicBoneDistributionEditor
                 
             }
             // also take in account data in DistributionEditsNotLoaded
-            bool resaveDBEData = false;
             foreach (int key in DistributionEditsNotLoaded.Keys)
             {
                 List<KeyValuePair<KeyValuePair<int, string>, byte[]>> accessoryEdits = DistributionEditsNotLoaded[key][0] as List<KeyValuePair<KeyValuePair<int, string>, byte[]>>;
                 List<KeyValuePair<string, byte[]>> normalEdits = DistributionEditsNotLoaded[key][1] as List<KeyValuePair<string, byte[]>>;
-                if (DistributionEditsNotLoaded[key][2] is List<DynamicBoneData>) // have to resave DBE Data so that it doesnt get lost
-                {
-                    resaveDBEData = true;
-                }
 
                 if (!accessoryEdits.IsNullOrEmpty())
                 {
@@ -165,11 +161,19 @@ namespace DynamicBoneDistributionEditor
             foreach (int key in NORM.Keys) data.data.Add($"NormalEdits{key}", MessagePackSerializer.Serialize(NORM[key]));
             data.data.Add("NonAccessoryBonesActive",  MessagePackSerializer.Serialize(NonAccessoryBonesActive));
 
-            if (resaveDBEData && DBEData != null)
-            {
-                ExtendedSave.SetExtendedDataById(ChaFileControl, "com.deathweasel.bepinex.dynamicboneeditor", DBEData);
-            }
             SetExtendedData(data);
+
+            // DBE plugin not loaded: keep the card's DBE extension data because DBDE's
+            // unedited bones rely on it as their initial parameter source.
+            if (DBEData != null && !Chainloader.PluginInfos.ContainsKey("com.deathweasel.bepinex.dynamicboneeditor"))
+                WriteLegacyDbeData();
+        }
+
+        private void WriteLegacyDbeData()
+        {
+            ExtendedSave.SetExtendedDataById(ChaFileControl, "com.deathweasel.bepinex.dynamicboneeditor", DBEData);
+            if (MakerAPI.InsideMaker && MakerAPI.LastLoadedChaFile != null && !ReferenceEquals(MakerAPI.LastLoadedChaFile, ChaFileControl))
+                ExtendedSave.SetExtendedDataById(MakerAPI.LastLoadedChaFile, "com.deathweasel.bepinex.dynamicboneeditor", DBEData);
         }
 
         public void ReloadCoordianteData()
@@ -244,7 +248,7 @@ namespace DynamicBoneDistributionEditor
         /// <returns></returns>
         private PluginData GrabDBEPluginData(ChaFileCoordinate coordinate)
         {
-            return Chainloader.PluginInfos.ContainsKey("com.deathweasel.bepinex.dynamicboneeditor") ? null : ExtendedSave.GetExtendedDataById(coordinate, "com.deathweasel.bepinex.dynamicboneeditor"); // load data from DynamicBoneEditor
+            return ExtendedSave.GetExtendedDataById(coordinate, "com.deathweasel.bepinex.dynamicboneeditor"); // load data from DynamicBoneEditor
         }
 
         protected override void OnCoordinateBeingLoaded(ChaFileCoordinate coordinate)
@@ -434,9 +438,10 @@ namespace DynamicBoneDistributionEditor
         private void ApplyAllDbdeEdits(string callSource = null)
         {
             DBDE.Logger.LogVerbose($"Calling ApplyALl() for all DynamicBoneEdits for outfit {ChaControl.fileStatus.coordinateType} on character {ChaControl.chaFile.GetFancyCharacterName()} ({callSource})");
-            for (int i = 0; i < DistributionEdits[ChaControl.fileStatus.coordinateType].Count; i++)
+            if (!DistributionEdits.TryGetValue(ChaControl.fileStatus.coordinateType, out var edits)) return;
+            for (int i = 0; i < edits.Count; i++)
             {
-                DBDEDynamicBoneEdit edit = DistributionEdits[ChaControl.fileStatus.coordinateType][i];
+                DBDEDynamicBoneEdit edit = edits[i];
                 edit.MultiBoneFix();
                 edit.ApplyAll();
             }
@@ -534,7 +539,7 @@ namespace DynamicBoneDistributionEditor
                                 {
                                     DBDE.Logger.LogVerbose($"Creating new Accessory Dynamic Bone Edit for Outfit={outfit} Slot={x.Key.Key} BoneName={x.Key.Value.Split('/').Last()} using NEW FORMAT");
                                     SerialisedEdit sEdit = MessagePackSerializer.Deserialize<SerialisedEdit>(sEditL.First());
-                                    DistributionEdits[outfit].Add(new DBDEDynamicBoneEdit(() => WouldYouBeSoKindTohandMeTheDynamicBonePlease(x.Key.Value, x.Key.Key), new DBDEDynamicBoneEdit.EditHolder(this), sEdit) { ReidentificationData = x.Key });
+                                    DistributionEdits[outfit].Add(new DBDEDynamicBoneEdit(() => WouldYouBeSoKindTohandMeTheDynamicBonePlease(x.Key.Value, x.Key.Key), new DBDEDynamicBoneEdit.EditHolder(this), sEdit, searchResults[0]) { ReidentificationData = x.Key });
                                 }
                                 DBE_Data.RemoveAll(searchResults.Contains); // remove from list because we already loaded the edit here
                             }

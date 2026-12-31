@@ -269,7 +269,7 @@ namespace DynamicBoneDistributionEditor
         }
 
         public DBDEDynamicBoneEdit(Func<List<DynamicBone>> accessorFunction, EditHolder belongsTo,
-            SerialisedEdit serialised)
+            SerialisedEdit serialised, DynamicBoneData DBE = null)
         {
             this.holder = belongsTo;
             this.AccessorFunction = accessorFunction;
@@ -301,7 +301,19 @@ namespace DynamicBoneDistributionEditor
             freezeAxis = new EditableValue<DynamicBone.FreezeAxis>(serialised.FreezeAxisInitial, serialised.FreezeAxis);
             notRolls = new EditableList<string>(serialised.NotRollsInitial, serialised.NotRolls);
             Exclusions = new EditableList<string>(serialised.ExclusionsInitial, serialised.Exclusions);
-            
+
+            // DBDE edits take priority; inherit DBE values only where DBDE has no edit.
+            if (DBE != null)
+            {
+                if (!baseValues[0].IsEdited && DBE.Damping.HasValue) baseValues[0].value = DBE.Damping.Value;
+                if (!baseValues[1].IsEdited && DBE.Elasticity.HasValue) baseValues[1].value = DBE.Elasticity.Value;
+                if (!baseValues[2].IsEdited && DBE.Inertia.HasValue) baseValues[2].value = DBE.Inertia.Value;
+                if (!baseValues[3].IsEdited && DBE.Radius.HasValue) baseValues[3].value = DBE.Radius.Value;
+                if (!baseValues[4].IsEdited && DBE.Stiffness.HasValue) baseValues[4].value = DBE.Stiffness.Value;
+                if (!freezeAxis.IsEdited && DBE.FreezeAxis.HasValue) freezeAxis.value = (DynamicBone.FreezeAxis)DBE.FreezeAxis.Value;
+                if (!weight.IsEdited && DBE.Weight.HasValue) weight.value = DBE.Weight.Value;
+            }
+
             this.SetActive(serialised.Active);
             this.ApplyAll();
             ApplyNotRollsAndExclusions();
