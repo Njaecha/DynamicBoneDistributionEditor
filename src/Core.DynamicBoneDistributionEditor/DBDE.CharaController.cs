@@ -765,8 +765,197 @@ namespace DynamicBoneDistributionEditor
 
         internal void AccessoryCopiedEvent(int sourceOutfit, int destinationOutfit, IEnumerable<int> slots)
         {
-            if (!DistributionEdits.ContainsKey(sourceOutfit))return;
-            StartCoroutine(AccessoryCopiedDelayed(sourceOutfit, destinationOutfit,slots));
+            // 源服装本会话可能尚未切过去加载（DistributionEdits 中没有它），
+            // 但原始扩展数据始终在 ChaFileControl 上，可直接照搬，因此不能提前 return。
+            StartCoroutine(AccessoryCopiedDelayed(sourceOutfit, destinationOutfit, slots?.ToList() ?? new List<int>()));
+        }
+
+        /// <summary>
+        /// 按被复制的槽位从源坐标扩展数据和卡级数据收集原始 DBDE 条目（NEW FORMAT 优先、同键去重）。
+        /// 直接照搬原始二进制条目，不依赖源服装是否已加载或运行时动态骨是否存在。
+        /// </summary>
+        private List<KeyValuePair<KeyValuePair<int, string>, byte[]>> CollectRawAccessoryEdits(
+            ChaFileCoordinate coordinate, int outfit, HashSet<int> slotSet)
+        {
+            var collected = new List<KeyValuePair<KeyValuePair<int, string>, byte[]>>();
+            PluginData coordData = GetCoordinateExtendedData(coordinate);
+            if (coordData != null && coordData.data.TryGetValue("AccessoryEdits", out var coordBin) && coordBin is byte[] cb)
+            {
+                try
+                {
+                    var parsed = MessagePackSerializer.Deserialize<List<KeyValuePair<KeyValuePair<int, string>, byte[]>>>(cb);
+                    if (parsed != null) collected.AddRange(parsed);
+                }
+                catch (Exception ex) { DBDE.Logger.LogWarning($"[DBDE] Could not read source coordinate edits: {ex.Message}"); }
+            }
+            PluginData cardData = GetExtendedData();
+            if (cardData != null && cardData.data.TryGetValue($"AccessoryEdits{outfit}", out var cardBin) && cardBin is byte[] ckb)
+            {
+                try
+                {
+                    var parsed = MessagePackSerializer.Deserialize<List<KeyValuePair<KeyValuePair<int, string>, byte[]>>>(ckb);
+                    if (parsed != null) collected.AddRange(parsed);
+                }
+                catch (Exception ex) { DBDE.Logger.LogWarning($"[DBDE] Could not read source card edits: {ex.Message}"); }
+            }
+
+            var newFormatKeys = new HashSet<KeyValuePair<int, string>>();
+            foreach (var x in collected)
+            {
+                try { if (MessagePackSerializer.Deserialize<List<byte[]>>(x.Value).Count == 1) newFormatKeys.Add(x.Key); }
+                catch { }
+            }
+            var result = new List<KeyValuePair<KeyValuePair<int, string>, byte[]>>();
+            var seen = new HashSet<KeyValuePair<int, string>>();
+            foreach (var x in collected)
+            {
+                if (!slotSet.Contains(x.Key.Key) || !seen.Add(x.Key)) continue;
+                if (newFormatKeys.Contains(x.Key))
+                {
+                    try { if (MessagePackSerializer.Deserialize<List<byte[]>>(x.Value).Count != 1) continue; }
+                    catch { continue; }
+                }
+                result.Add(x);
+            }
+            return result;
+        }
+
+        /// <summary>
+        /// DBE 未安装时 DBE 键由 DBDE 接管写回：把被复制槽位的 DBE 旧条目克隆到目标坐标，
+        /// 并清除目标坐标中同 (Slot, BoneName) 的旧条目，避免重复；DBE 已安装时不动它的键。
+        /// </summary>
+        private void CopyDbeEntriesForCopiedAccessories(int sourceOutfit, int destinationOutfit, HashSet<int> slotSet)
+        {
+            if (Chainloader.PluginInfos.ContainsKey("com.deathweasel.bepinex.dynamicboneeditor")) return;
+            PluginData dbeData = DBEData ?? ExtendedSave.GetExtendedDataById(ChaFileControl, "com.deathweasel.bepinex.dynamicboneeditor");
+            if (dbeData == null || !dbeData.data.TryGetValue("AccessoryDynamicBoneData", out var raw) || !(raw is byte[] bytes)) return;
+            List<DynamicBoneData> items;
+            try { items = MessagePackSerializer.Deserialize<List<DynamicBoneData>>(bytes); }
+            catch (Exception ex) { DBDE.Logger.LogWarning($"[DBDE] Could not parse DBE data for accessory copy: {ex.Message}"); return; }
+            if (items == null) return;
+
+            var toCopy = items.Where(d => d.CoordinateIndex == sourceOutfit && slotSet.Contains(d.Slot)).ToList();
+            if (toCopy.Count == 0) return;
+
+            var destKeys = new HashSet<string>(toCopy.Select(d => d.Slot + "/" + d.BoneName));
+            items.RemoveAll(d => d.CoordinateIndex == destinationOutfit && destKeys.Contains(d.Slot + "/" + d.BoneName));
+            foreach (var src in toCopy)
+            {
+                DynamicBoneData clone;
+                try { clone = MessagePackSerializer.Deserialize<DynamicBoneData>(MessagePackSerializer.Serialize(src)); }
+                catch { clone = new DynamicBoneData(destinationOutfit, src.Slot, src.BoneName); }
+                clone.CoordinateIndex = destinationOutfit;
+                items.Add(clone);
+            }
+            DBEData = dbeData;
+            dbeData.data["AccessoryDynamicBoneData"] = MessagePackSerializer.Serialize(items);
+            WriteLegacyDbeData();
+            DBDE.Logger.LogInfo($"[DBDE] Copied {toCopy.Count} DBE legacy entry/entries from outfit {sourceOutfit} to {destinationOutfit}.");
+        }
+
+        private IEnumerator AccessoryCopiedDelayed(int sourceOutfit, int destinationOutfit, List<int> slots)
+        {
+            DBDE.UI.UpdateUIWhileOpen = false;
+            if (KKAPI.KoikatuAPI.GetCurrentGameMode() != GameMode.Studio)
+            {
+                yield return null;
+                yield return null;
+            }
+
+            var slotSet = new HashSet<int>(slots);
+            var coords = ChaFileControl?.coordinate;
+            if (coords == null || sourceOutfit < 0 || sourceOutfit >= coords.Length ||
+                destinationOutfit < 0 || destinationOutfit >= coords.Length)
+            {
+                DBDE.UI.UpdateUIWhileOpen = true;
+                yield break;
+            }
+
+            // 1) 照搬源服装被复制槽位的原始 DBDE 编辑条目
+            var copiedRawEdits = CollectRawAccessoryEdits(coords[sourceOutfit], sourceOutfit, slotSet);
+
+            // 2) 若目标服装本会话已加载，同步内存里的编辑列表（只处理运行时能找到动态骨的条目）
+            if (DistributionEdits.TryGetValue(destinationOutfit, out var destLoadedEdits))
+            {
+                var sourceEdits = new List<DBDEDynamicBoneEdit>();
+                var seen = new HashSet<KeyValuePair<int, string>>();
+                if (DistributionEdits.TryGetValue(sourceOutfit, out var loadedSourceEdits))
+                {
+                    foreach (var edit in loadedSourceEdits)
+                        if (edit.ReidentificationData is KeyValuePair<int, string> kv && slotSet.Contains(kv.Key) && seen.Add(kv))
+                            sourceEdits.Add(edit);
+                }
+                foreach (var raw in copiedRawEdits)
+                {
+                    if (!seen.Add(raw.Key)) continue;
+                    try
+                    {
+                        var parts = MessagePackSerializer.Deserialize<List<byte[]>>(raw.Value);
+                        Func<List<DynamicBone>> accessor = () => WouldYouBeSoKindTohandMeTheDynamicBonePlease(raw.Key.Value, raw.Key.Key);
+                        var dbs = accessor();
+                        if (dbs == null || dbs.Count == 0) continue;
+                        DBDEDynamicBoneEdit e = parts.Count == 1
+                            ? new DBDEDynamicBoneEdit(accessor, new DBDEDynamicBoneEdit.EditHolder(this), MessagePackSerializer.Deserialize<SerialisedEdit>(parts[0]))
+                            : new DBDEDynamicBoneEdit(accessor, new DBDEDynamicBoneEdit.EditHolder(this), raw.Value);
+                        e.ReidentificationData = raw.Key;
+                        sourceEdits.Add(e);
+                    }
+                    catch (Exception ex) { DBDE.Logger.LogWarning($"[DBDE] Could not instantiate copied edit for slot {raw.Key.Key}: {ex.Message}"); }
+                }
+                var keys = new HashSet<KeyValuePair<int, string>>(
+                    sourceEdits.Select(e => e.ReidentificationData).OfType<KeyValuePair<int, string>>());
+                destLoadedEdits.RemoveAll(edit => edit.ReidentificationData is KeyValuePair<int, string> kv && keys.Contains(kv));
+                foreach (var edit in sourceEdits)
+                    destLoadedEdits.Add(new DBDEDynamicBoneEdit(edit.AccessorFunction, new DBDEDynamicBoneEdit.EditHolder(this), edit, false) { ReidentificationData = edit.ReidentificationData });
+            }
+
+            // 3) 直接照搬原始条目到目标坐标扩展数据：保留目标服装其他槽位与 NormalEdits 等键
+            PluginData targetData = GetCoordinateExtendedData(coords[destinationOutfit]) ?? new PluginData();
+            var existingEdits = new List<KeyValuePair<KeyValuePair<int, string>, byte[]>>();
+            if (targetData.data.TryGetValue("AccessoryEdits", out var targetBin) && targetBin is byte[] tb)
+            {
+                try
+                {
+                    var parsed = MessagePackSerializer.Deserialize<List<KeyValuePair<KeyValuePair<int, string>, byte[]>>>(tb);
+                    if (parsed != null) existingEdits.AddRange(parsed);
+                }
+                catch (Exception ex) { DBDE.Logger.LogWarning($"[DBDE] Could not read destination coordinate edits: {ex.Message}"); }
+            }
+            existingEdits.RemoveAll(x => slotSet.Contains(x.Key.Key));
+            existingEdits.AddRange(copiedRawEdits);
+            targetData.data["AccessoryEdits"] = MessagePackSerializer.Serialize(existingEdits);
+            SetCoordinateExtendedData(coords[destinationOutfit], targetData);
+
+            // 4) 目标服装未加载时，同步未加载缓存，确保切装加载与保存卡片都拿到合并后的全部编辑
+            if (!DistributionEdits.ContainsKey(destinationOutfit))
+            {
+                if (!DistributionEditsNotLoaded.TryGetValue(destinationOutfit, out var notLoaded))
+                {
+                    notLoaded = new List<object> { null, null, new List<DynamicBoneData>() };
+                    DistributionEditsNotLoaded.Add(destinationOutfit, notLoaded);
+                }
+                notLoaded[0] = existingEdits;
+                if (notLoaded[1] == null)
+                {
+                    var normalEdits = new List<KeyValuePair<string, byte[]>>();
+                    if (targetData.data.TryGetValue("NormalEdits", out var normalBin) && normalBin is byte[] nb)
+                    {
+                        try
+                        {
+                            var parsed = MessagePackSerializer.Deserialize<List<KeyValuePair<string, byte[]>>>(nb);
+                            if (parsed != null) normalEdits.AddRange(parsed);
+                        }
+                        catch { }
+                    }
+                    notLoaded[1] = normalEdits;
+                }
+            }
+
+            // 5) DBE 未安装时把对应的 DBE 旧数据一并搬过去；DBE 已安装则不碰它的键
+            CopyDbeEntriesForCopiedAccessories(sourceOutfit, destinationOutfit, slotSet);
+
+            StartCoroutine(RefreshBoneListDelayed());
+            DBDE.UI.UpdateUIWhileOpen = true;
         }
 
         private IEnumerator AccessoryCopiedDelayed(int sourceOutfit, int destinationOutfit, IEnumerable<int> slots)
