@@ -109,9 +109,13 @@ namespace DynamicBoneDistributionEditor
         public List<DynamicBoneCollider> _colliders { get; private set; }
         public List<DynamicBone.Particle> _particles { get;  private set; }
 
-        public bool InitialActive { get; private set; }
+        public bool InitialActive { get; internal set; }
         private bool _active;
         public bool active {get => _active; set => SetActive(value); }
+        // True when this edit was restored from card data; runtime refreshes must not
+        // overwrite the card's InitialActive / active / Force baselines with transient
+        // values injected by other plugins (e.g. Boop force feedback).
+        private bool _loadedFromCard;
 
         private bool _primaryUsedBefore = false;
         public String PrimaryLocation { get; private set; } = "NotSetYet"; 
@@ -178,6 +182,7 @@ namespace DynamicBoneDistributionEditor
 
         internal void PasteData(DBDEDynamicBoneEdit copyFrom)
         {
+            _loadedFromCard = copyFrom._loadedFromCard;
             for (int i = 0; i < 5; i++)
             {
                 this.distributions[i] = copyFrom.distributions[i];
@@ -273,6 +278,7 @@ namespace DynamicBoneDistributionEditor
         {
             this.holder = belongsTo;
             this.AccessorFunction = accessorFunction;
+            _loadedFromCard = true;
             
             InitialActive = serialised.InitialActive;
             PrimaryLocation = serialised.PrimaryLocation;
@@ -332,6 +338,7 @@ namespace DynamicBoneDistributionEditor
             this.holder = belongsTo;
             
             this.AccessorFunction = accessorFunction;
+            _loadedFromCard = serialised != null;
             List<DynamicBone> dbs = DynamicBones;
             DynamicBone db = PrimaryDynamicBone;
             if (!db)
@@ -447,12 +454,15 @@ namespace DynamicBoneDistributionEditor
             
             if (!db ) return;
 
+            // InitialActive is the accessory's native enabled state (noShake), never the
+            // already-disabled runtime/saved state; otherwise a saved disable looks unedited.
             if (MakerAPI.InsideAndLoaded && ReidentificationData is KeyValuePair<int, string> kvp)
             {
                 bool noShake = MakerAPI.GetCharacterControl().nowCoordinate.accessory.parts[kvp.Key].noShake;
                 InitialActive = !noShake;
             }
-            _active = DynamicBones.Any(d => d.enabled);
+            if (!_loadedFromCard)
+                _active = DynamicBones.Any(d => d.enabled);
 
             distributions[0].value = (db?.m_DampingDistrib == null ? GetDefaultCurveKeyframes() : db.m_DampingDistrib.keys.Length >= 2 ? db.m_DampingDistrib.keys : GetDefaultCurveKeyframes());
             DBDE.Logger.LogVerbose($"  > Damping distribution: {distributions[0].value}");
@@ -478,7 +488,7 @@ namespace DynamicBoneDistributionEditor
 
             gravity.value = (db.m_Gravity);
             DBDE.Logger.LogVerbose($"  > Gravity: {gravity.value}");
-            force.value = (db.m_Force);
+            if (!_loadedFromCard) force.value = (db.m_Force);
             DBDE.Logger.LogVerbose($"  > Force: {force.value}");
             endOffset.value = (db.m_EndOffset);
             DBDE.Logger.LogVerbose($"  > endOffset: {endOffset.value}");
@@ -525,7 +535,8 @@ namespace DynamicBoneDistributionEditor
 
             gravity = new EditableValue<Vector3>(db.m_Gravity, gravity.IsEdited ? gravity : db.m_Gravity);
             DBDE.Logger.LogVerbose($"  > Gravity: {gravity.initialValue}");
-            force = new EditableValue<Vector3>(db.m_Force, force.IsEdited ? force : db.m_Force);
+            Vector3 forceInitial = _loadedFromCard ? force.initialValue : db.m_Force;
+            force = new EditableValue<Vector3>(forceInitial, force.IsEdited ? force : forceInitial);
             DBDE.Logger.LogVerbose($"  > Force: {force.initialValue}");
             endOffset = new EditableValue<Vector3>(db.m_EndOffset, endOffset.IsEdited ? endOffset : db.m_EndOffset);
             DBDE.Logger.LogVerbose($"  > endOffset: {endOffset.initialValue}");

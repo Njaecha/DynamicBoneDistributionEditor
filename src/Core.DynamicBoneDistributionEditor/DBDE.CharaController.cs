@@ -511,6 +511,43 @@ namespace DynamicBoneDistributionEditor
 
             if (!DistributionEdits.ContainsKey(outfit)) DistributionEdits.Add(outfit, new List<DBDEDynamicBoneEdit>());
 
+            // A card can contain both a NEW FORMAT and a legacy OLD FORMAT entry for the same key.
+            // Deserialising the legacy entry afterwards captures the already-disabled runtime state as
+            // InitialActive, making a saved disable show up as unedited OFF. Prefer the newer entry.
+            if (!accessoryEdits.IsNullOrEmpty())
+            {
+                var newFormatKeys = new HashSet<KeyValuePair<int, string>>();
+                foreach (var x in accessoryEdits)
+                {
+                    try
+                    {
+                        if (MessagePackSerializer.Deserialize<List<byte[]>>(x.Value).Count == 1)
+                            newFormatKeys.Add(x.Key);
+                    }
+                    catch (Exception ex)
+                    {
+                        DBDE.Logger.LogWarning($"Could not inspect accessory edit format for slot {x.Key.Key}: {ex.Message}");
+                    }
+                }
+                if (newFormatKeys.Count > 0)
+                {
+                    var cleaned = new List<KeyValuePair<KeyValuePair<int, string>, byte[]>>(accessoryEdits.Count);
+                    foreach (var x in accessoryEdits)
+                    {
+                        if (newFormatKeys.Contains(x.Key))
+                        {
+                            try
+                            {
+                                if (MessagePackSerializer.Deserialize<List<byte[]>>(x.Value).Count != 1) continue;
+                            }
+                            catch { continue; }
+                        }
+                        cleaned.Add(x);
+                    }
+                    accessoryEdits = cleaned;
+                }
+            }
+
             if (!accessoryEdits.IsNullOrEmpty() || !DBE_Data.IsNullOrEmpty())
             {
                 if (!accessoryEdits.IsNullOrEmpty())
@@ -583,6 +620,25 @@ namespace DynamicBoneDistributionEditor
                     // remove old Edit so that new one can take its place but keep remaining edits
                     if (!DistributionEdits[outfit].IsNullOrEmpty()) DistributionEdits[outfit].RemoveAll(d => d.ReidentificationData.Equals(x.Key));
                     NewNormalEditWithoutDBEData(x);
+                }
+            }
+
+            // 饰品动态骨的 InitialActive 基准取该坐标该饰品槽的原生启用态 (!noShake)，
+            // 不用历史数据中把运行时已禁用态烘成的 InitialActive=False，
+            // 否则该条目会被误判为「未编辑 OFF」显示白色，需手动点一下才变紫。
+            if (outfit >= 0 && outfit < ChaControl.chaFile.coordinate.Length)
+            {
+                var parts = ChaControl.chaFile.coordinate[outfit].accessory?.parts;
+                if (parts != null)
+                {
+                    foreach (var edit in DistributionEdits[outfit])
+                    {
+                        if (edit.ReidentificationData is KeyValuePair<int, string> kvp &&
+                            kvp.Key >= 0 && kvp.Key < parts.Length)
+                        {
+                            edit.InitialActive = !parts[kvp.Key].noShake;
+                        }
+                    }
                 }
             }
 
