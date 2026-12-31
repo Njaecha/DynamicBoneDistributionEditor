@@ -45,6 +45,7 @@ namespace DynamicBoneDistributionEditor
         public static ConfigEntry<bool> showBakeModeWarning;
         public static ConfigEntry<bool> verboseLogging;
         public static ConfigEntry<bool> verboseStopUiSpam;
+        public static ConfigEntry<bool> skipMigratedDbeDataWriteback;
 
         private static Button DBDEStudioButton;
         
@@ -74,6 +75,8 @@ namespace DynamicBoneDistributionEditor
                 "Disable this to never show the warning before baking edits (setting the current state as not edited)");
             verboseLogging = Config.Bind("Logging", "Verbose Logging", false, "Toggle verbose logging.");
             verboseStopUiSpam = Config.Bind("Logging", "Stop UI Spam", true, "If turned off the console will be spammed heavily by verbose logging");
+            skipMigratedDbeDataWriteback = Config.Bind("Migration", "Skip DBE writeback for migrated outfits", false,
+                "When enabled and the DBE plugin is not loaded, card saves write back DBE accessory entries only for outfits not yet migrated to DBDE (NEW FORMAT) data. Migrated outfits are omitted from DBE writeback; no extension data is actively deleted.");
 
             Instance = this;
 
