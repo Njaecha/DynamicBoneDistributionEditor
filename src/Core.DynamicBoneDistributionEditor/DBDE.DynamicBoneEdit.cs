@@ -116,6 +116,10 @@ namespace DynamicBoneDistributionEditor
         // overwrite the card's InitialActive / active / Force baselines with transient
         // values injected by other plugins (e.g. Boop force feedback).
         private bool _loadedFromCard;
+        // True when restored from a saved DBDE extension-data record. Presence of a
+        // DBDE record is the UI "edited" criterion; card *Initial fields can be
+        // corrupted by migration or baked placeholders.
+        internal bool FromCardData;
 
         private bool _primaryUsedBefore = false;
         public String PrimaryLocation { get; private set; } = "NotSetYet"; 
@@ -183,6 +187,7 @@ namespace DynamicBoneDistributionEditor
         internal void PasteData(DBDEDynamicBoneEdit copyFrom)
         {
             _loadedFromCard = copyFrom._loadedFromCard;
+            FromCardData = copyFrom.FromCardData;
             for (int i = 0; i < 5; i++)
             {
                 this.distributions[i] = copyFrom.distributions[i];
@@ -279,7 +284,8 @@ namespace DynamicBoneDistributionEditor
             this.holder = belongsTo;
             this.AccessorFunction = accessorFunction;
             _loadedFromCard = true;
-            
+            FromCardData = true;
+
             InitialActive = serialised.InitialActive;
             PrimaryLocation = serialised.PrimaryLocation;
                 
@@ -339,6 +345,7 @@ namespace DynamicBoneDistributionEditor
             
             this.AccessorFunction = accessorFunction;
             _loadedFromCard = serialised != null;
+            FromCardData = serialised != null;
             List<DynamicBone> dbs = DynamicBones;
             DynamicBone db = PrimaryDynamicBone;
             if (!db)
@@ -648,6 +655,11 @@ namespace DynamicBoneDistributionEditor
         }
 
         public bool IsEdited()
+        {
+            return FromCardData || HasValueDifference();
+        }
+
+        internal bool HasValueDifference()
 		{
 			if (distributions.Any(d => d.IsEdited))
             {

@@ -129,7 +129,9 @@ namespace DynamicBoneDistributionEditor
                 List<KeyValuePair<string, byte[]>> normalEdits = new List<KeyValuePair<string, byte[]>>();
                 foreach (DBDEDynamicBoneEdit edit in DistributionEdits[key])
                 {
-                    // if (!edit.IsEdited()) continue; because of baking save all edits.
+                    // Only write real value differences: untouched auto-created placeholders
+                    // must not become saved DBDE records (UI uses FromCardData to show edited).
+                    if (!edit.HasValueDifference()) continue;
                     if (edit.ReidentificationData is KeyValuePair<int, string> rData)
                     {
                         accessoryEdits.Add(new KeyValuePair<KeyValuePair<int, string>, byte[]>(rData, edit.SerialiseAll()));
@@ -451,7 +453,7 @@ namespace DynamicBoneDistributionEditor
             List<KeyValuePair<string, byte[]>> normalEdits = new List<KeyValuePair<string, byte[]>>();
             foreach(DBDEDynamicBoneEdit edit in DistributionEdits[ChaControl.fileStatus.coordinateType])
             {
-                // if (!edit.IsEdited()) continue;
+                if (!edit.HasValueDifference()) continue;
                 if (edit.ReidentificationData is KeyValuePair<int, string> rData)
                 {
                     accessoryEdits.Add(new KeyValuePair<KeyValuePair<int, string>, byte[]>(rData, edit.SerialiseAll()));
@@ -745,6 +747,9 @@ namespace DynamicBoneDistributionEditor
             }
             // 该坐标已实际完成 DBDE 加载/烘焙，保存时不再写回其 DBE 条目
             _migratedDbeOutfits.Add(outfit);
+            // Rebuild the full bone list with untouched placeholders so an already-open
+            // UI refreshes without having to close and reopen the window.
+            RefreshBoneList("From LoadData");
         }
 
         internal void AccessoryChangedEvent(int slot)
@@ -1078,8 +1083,11 @@ namespace DynamicBoneDistributionEditor
             }
 
 
-            // == remove DBDEDynamicBoneEdits whose dynamic bones could not be found anymore.
+            // == remove only untouched placeholders whose dynamic bones could not be found anymore.
+            // Real edits must never be deleted at runtime: a temporarily unresolved DynamicBone
+            // during a coordinate switch is not a removed accessory.
             if (removeDeadOnes) DistributionEdits[outfit].RemoveAll(a => {
+                if (a.IsEdited()) return false;
                 if (a.DynamicBones.IsNullOrEmpty() || a.DynamicBones.All(d => !d))
                 {
                     string print = "";

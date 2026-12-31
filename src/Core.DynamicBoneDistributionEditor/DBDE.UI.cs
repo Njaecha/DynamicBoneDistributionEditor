@@ -267,7 +267,8 @@ namespace DynamicBoneDistributionEditor
             DynamicBone db = Editing.PrimaryDynamicBone;
             if (!db)
             {
-                RefreshBoneList.Invoke();
+                // Real edits are kept even while their DynamicBone is temporarily unresolved;
+                // do not trigger a refresh loop here.
                 return;
             }
             currentIndex = boneIndex;
