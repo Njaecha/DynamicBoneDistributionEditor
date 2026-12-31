@@ -40,6 +40,13 @@ namespace DynamicBoneDistributionEditor
 
         private PluginData DBEData = null;
 
+        // 与 DBE PR #439 一致：卡片加载/切装/参数应用后在 LateUpdate 重建并裁剪粒子链
+        private readonly HashSet<DBDEDynamicBoneEdit> _editsToRepairChains = new HashSet<DBDEDynamicBoneEdit>();
+        private static readonly System.Reflection.MethodInfo SetupParticlesMethod =
+            typeof(DynamicBone).GetMethod("SetupParticles", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic);
+        private static readonly System.Reflection.MethodInfo InitTransformsMethod =
+            typeof(DynamicBone).GetMethod("InitTransforms", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic);
+
         private bool _isLoading = false;
         public bool IsLoading { get => _isLoading; internal set => setIsLoading(value); }
 
@@ -370,6 +377,39 @@ namespace DynamicBoneDistributionEditor
             base.OnCoordinateBeingSaved(coordinate);
         }
 
+        internal void QueueChainRepair(DBDEDynamicBoneEdit edit)
+        {
+            if (edit != null) _editsToRepairChains.Add(edit);
+        }
+
+        private void LateUpdate()
+        {
+            if (IsLoading || _editsToRepairChains.Count == 0) return;
+            DBDEDynamicBoneEdit[] edits = _editsToRepairChains.ToArray();
+            _editsToRepairChains.Clear();
+            for (int i = 0; i < edits.Length; i++)
+            {
+                DBDEDynamicBoneEdit edit = edits[i];
+                if (edit == null) continue;
+                DynamicBone db = edit.PrimaryDynamicBone;
+                if (db == null || !db.m_Root) continue;
+                // 与 DBE PR #439 相同的事件驱动重建：A12/AAAPK 在 SetupParticles 前
+                // 把子饰品挂进父饰品 m_Root 子树，重建后立刻剔除跨饰品粒子并同步同组 DB。
+                try
+                {
+                    SetupParticlesMethod?.Invoke(db, null);
+                    InitTransformsMethod?.Invoke(db, null);
+                    ParticleChainIntegrity.Prune(db);
+                    edit.ReferMultiBoneFixToDynamicBone(db);
+                    edit.MultiBoneFix();
+                }
+                catch (Exception ex)
+                {
+                    DBDE.Logger.LogWarning($"[DBDE] Failed to repair particle chain on {db.transform?.name}: {ex.Message}");
+                }
+            }
+        }
+
         protected override void Update()
         {
             int cSet = ChaControl.fileStatus.coordinateType;
@@ -417,6 +457,7 @@ namespace DynamicBoneDistributionEditor
                     {
                         edit.ReferInitialsToDynamicBone(db);
                         edit.ApplyAll();
+                        QueueChainRepair(edit);
                     }
                     edit.UpdateActiveStack();
                 }
@@ -439,6 +480,7 @@ namespace DynamicBoneDistributionEditor
                 DBDEDynamicBoneEdit edit = DistributionEdits[ChaControl.fileStatus.coordinateType][i];
                 edit.MultiBoneFix();
                 edit.ApplyAll();
+                QueueChainRepair(edit);
             }
         }
 
@@ -585,6 +627,7 @@ namespace DynamicBoneDistributionEditor
             for (int i = 0; i < DistributionEdits[outfit].Count; i++)
             {
                 DistributionEdits[outfit][i].ApplyAll();
+                QueueChainRepair(DistributionEdits[outfit][i]);
             }
         }
 
@@ -599,6 +642,7 @@ namespace DynamicBoneDistributionEditor
                     edit.UpdateActiveStack(true);
                     //edit.MultiBoneFix();
                     edit.ApplyAll();
+                    QueueChainRepair(edit);
                 }
             }
         }
