@@ -1060,9 +1060,16 @@ namespace DynamicBoneDistributionEditor
 
 
             // == remove entries whose DynamicBones no longer resolve in the loaded outfit.
-            // RefreshBoneList only runs once IsLoading is false (outfit instantiated); keeping
-            // edited entries with dead bones leaves unusable "Slot N - *" rows in the UI.
+            // Edited entries on slots that still hold an accessory must be kept: during
+            // AccMover Move / coordinate switch the new DynamicBone is not attached yet.
+            // Only slots explicitly empty in the coordinate data (type == 120) may drop edits.
+            var parts = ChaControl.chaFile?.coordinate != null && outfit < ChaControl.chaFile.coordinate.Length
+                ? ChaControl.chaFile.coordinate[outfit].accessory?.parts : null;
             if (removeDeadOnes) DistributionEdits[outfit].RemoveAll(a => {
+                if (a.IsEdited() && !(a.ReidentificationData is KeyValuePair<int, string> kv &&
+                    parts != null && kv.Key >= 0 && kv.Key < parts.Length &&
+                    parts[kv.Key] != null && parts[kv.Key].type == 120))
+                    return false;
                 if (a.DynamicBones.IsNullOrEmpty() || a.DynamicBones.All(d => !d))
                 {
                     string print = "";
