@@ -109,10 +109,13 @@ namespace DynamicBoneDistributionEditor
         public List<DynamicBoneCollider> _colliders { get; private set; }
         public List<DynamicBone.Particle> _particles { get;  private set; }
 
-        public bool InitialActive { get; private set; }
+        public bool InitialActive { get; internal set; }
         private bool _active;
         public bool active {get => _active; set => SetActive(value); }
-
+        // True when this edit was restored from card data; runtime refreshes must not
+        // overwrite the card's InitialActive / active / Force baselines with transient
+        // values injected by other plugins (e.g. Boop force feedback).
+        private bool _loadedFromCard;
         private bool _primaryUsedBefore = false;
         public String PrimaryLocation { get; private set; } = "NotSetYet"; 
         public DynamicBone PrimaryDynamicBone { get {
@@ -178,6 +181,7 @@ namespace DynamicBoneDistributionEditor
 
         internal void PasteData(DBDEDynamicBoneEdit copyFrom)
         {
+            _loadedFromCard = copyFrom._loadedFromCard;
             for (int i = 0; i < 5; i++)
             {
                 this.distributions[i] = copyFrom.distributions[i];
@@ -269,40 +273,44 @@ namespace DynamicBoneDistributionEditor
         }
 
         public DBDEDynamicBoneEdit(Func<List<DynamicBone>> accessorFunction, EditHolder belongsTo,
-            SerialisedEdit serialised)
+            SerialisedEdit serialised, DynamicBoneData DBE = null)
         {
             this.holder = belongsTo;
             this.AccessorFunction = accessorFunction;
-            
+            _loadedFromCard = true;
+
             InitialActive = serialised.InitialActive;
             PrimaryLocation = serialised.PrimaryLocation;
                 
+            // Initial baselines come ONLY from NativeSnapshot (applied below).
+            // Card *Initial fields and DBE *Original are never used as Initial sources.
             this.distributions = new[]
             {
-                new EditableValue<Keyframe[]>(serialised.DampingDistributionInitial.Select(k => (Keyframe)k).ToArray(), serialised.DampingDistribution.Select(k => (Keyframe)k).ToArray()),
-                new EditableValue<Keyframe[]>(serialised.ElasticityDistributionInitial.Select(k => (Keyframe)k).ToArray(),serialised.ElasticityDistribution.Select(k => (Keyframe)k).ToArray()),
-                new EditableValue<Keyframe[]>(serialised.InertiaDistributionInitial.Select(k => (Keyframe)k).ToArray(),serialised.InertiaDistribution.Select(k => (Keyframe)k).ToArray()),
-                new EditableValue<Keyframe[]>(serialised.RadiusDistributionInitial.Select(k => (Keyframe)k).ToArray(),serialised.RadiusDistribution.Select(k => (Keyframe)k).ToArray()),
-                new EditableValue<Keyframe[]>(serialised.StiffnessDistributionInitial.Select(k => (Keyframe)k).ToArray(),serialised.StiffnessDistribution.Select(k => (Keyframe)k).ToArray())
+                new EditableValue<Keyframe[]>(serialised.DampingDistribution.Select(k => (Keyframe)k).ToArray()),
+                new EditableValue<Keyframe[]>(serialised.ElasticityDistribution.Select(k => (Keyframe)k).ToArray()),
+                new EditableValue<Keyframe[]>(serialised.InertiaDistribution.Select(k => (Keyframe)k).ToArray()),
+                new EditableValue<Keyframe[]>(serialised.RadiusDistribution.Select(k => (Keyframe)k).ToArray()),
+                new EditableValue<Keyframe[]>(serialised.StiffnessDistribution.Select(k => (Keyframe)k).ToArray())
             };
             this.baseValues = new[]
             {
-                new EditableValue<float>(serialised.DampingBaseValueInitial, serialised.DampingBaseValue),
-                new EditableValue<float>(serialised.ElasticityBaseValueInitial, serialised.ElasticityBaseValue),
-                new EditableValue<float>(serialised.InertiaBaseValueInitial, serialised.InertiaBaseValue),
-                new EditableValue<float>(serialised.RadiusBaseValueInitial, serialised.RadiusBaseValue),
-                new EditableValue<float>(serialised.StiffnessBaseValueInitial, serialised.StiffnessBaseValue),
+                new EditableValue<float>(serialised.DampingBaseValue),
+                new EditableValue<float>(serialised.ElasticityBaseValue),
+                new EditableValue<float>(serialised.InertiaBaseValue),
+                new EditableValue<float>(serialised.RadiusBaseValue),
+                new EditableValue<float>(serialised.StiffnessBaseValue),
             };
 
-            gravity = new EditableValue<Vector3>(serialised.GravityInitial, serialised.Gravity);
-            force = new EditableValue<Vector3>(serialised.ForceInitial, serialised.Force);
-            endOffset = new EditableValue<Vector3>(serialised.EndOffsetInitial, serialised.EndOffset);
-            weight = new EditableValue<float>(serialised.WeightInitial, serialised.Weight);
-            freezeAxis = new EditableValue<DynamicBone.FreezeAxis>(serialised.FreezeAxisInitial, serialised.FreezeAxis);
-            notRolls = new EditableList<string>(serialised.NotRollsInitial, serialised.NotRolls);
-            Exclusions = new EditableList<string>(serialised.ExclusionsInitial, serialised.Exclusions);
-            
+            gravity = new EditableValue<Vector3>(serialised.Gravity);
+            force = new EditableValue<Vector3>(serialised.Force);
+            endOffset = new EditableValue<Vector3>(serialised.EndOffset);
+            weight = new EditableValue<float>(serialised.Weight);
+            freezeAxis = new EditableValue<DynamicBone.FreezeAxis>(serialised.FreezeAxis);
+            notRolls = new EditableList<string>(serialised.NotRolls);
+            Exclusions = new EditableList<string>(serialised.Exclusions);
+
             this.SetActive(serialised.Active);
+            ApplyNativeSnapshot();
             this.ApplyAll();
             ApplyNotRollsAndExclusions();
         }
@@ -320,6 +328,7 @@ namespace DynamicBoneDistributionEditor
             this.holder = belongsTo;
             
             this.AccessorFunction = accessorFunction;
+            _loadedFromCard = serialised != null;
             List<DynamicBone> dbs = DynamicBones;
             DynamicBone db = PrimaryDynamicBone;
             if (!db)
@@ -407,12 +416,13 @@ namespace DynamicBoneDistributionEditor
             if (DBDEWeight.HasValue) weight.value = DBDEWeight.Value;
             else if (DBE != null && DBE.Weight.HasValue) weight.value = DBE.Weight.Value;
             
+            ApplyNativeSnapshot();
             MultiBoneFix();
             ApplyAll();
             if (notRollsEcxlusionsLoaded) ApplyNotRollsAndExclusions();
         }
 
-        private void ReferMultiBoneFixToDynamicBone(DynamicBone db)
+        internal void ReferMultiBoneFixToDynamicBone(DynamicBone db)
         {
             DBDE.Logger.LogVerbose($"Referring Colliders, LocalGravity and Particles to Dynamic Bone | Location: {db.transform.GetFullPath()} Root: {db.m_Root.GetFullPath()}");
             _colliders = db.m_Colliders;
@@ -435,12 +445,15 @@ namespace DynamicBoneDistributionEditor
             
             if (!db ) return;
 
+            // InitialActive is the accessory's native enabled state (noShake), never the
+            // already-disabled runtime/saved state; otherwise a saved disable looks unedited.
             if (MakerAPI.InsideAndLoaded && ReidentificationData is KeyValuePair<int, string> kvp)
             {
                 bool noShake = MakerAPI.GetCharacterControl().nowCoordinate.accessory.parts[kvp.Key].noShake;
                 InitialActive = !noShake;
             }
-            _active = DynamicBones.Any(d => d.enabled);
+            if (!_loadedFromCard)
+                _active = DynamicBones.Any(d => d.enabled);
 
             distributions[0].value = (db?.m_DampingDistrib == null ? GetDefaultCurveKeyframes() : db.m_DampingDistrib.keys.Length >= 2 ? db.m_DampingDistrib.keys : GetDefaultCurveKeyframes());
             DBDE.Logger.LogVerbose($"  > Damping distribution: {distributions[0].value}");
@@ -466,7 +479,7 @@ namespace DynamicBoneDistributionEditor
 
             gravity.value = (db.m_Gravity);
             DBDE.Logger.LogVerbose($"  > Gravity: {gravity.value}");
-            force.value = (db.m_Force);
+            if (!_loadedFromCard) force.value = (db.m_Force);
             DBDE.Logger.LogVerbose($"  > Force: {force.value}");
             endOffset.value = (db.m_EndOffset);
             DBDE.Logger.LogVerbose($"  > endOffset: {endOffset.value}");
@@ -480,40 +493,96 @@ namespace DynamicBoneDistributionEditor
             Extension.DoVerboseLoggingOverride = true;
         }
 
+        /// <summary>
+        /// Rebase Initial onto the MOD-native snapshot captured at accessory
+        /// initialization. Current values stay intact; saved cards then carry
+        /// the true native baseline in their *Initial fields, so DBE data can be
+        /// removed completely without losing edit detection or Reset targets.
+        /// </summary>
+        private void ApplyNativeSnapshot()
+        {
+            var snap = NativeSnapshot.TryGet(PrimaryDynamicBone);
+            if (snap == null) return;
+            if (snap.DampingDist != null)
+                distributions[0] = new EditableValue<Keyframe[]>(snap.DampingDist, distributions[0].value);
+            if (snap.ElasticityDist != null)
+                distributions[1] = new EditableValue<Keyframe[]>(snap.ElasticityDist, distributions[1].value);
+            if (snap.InertiaDist != null)
+                distributions[2] = new EditableValue<Keyframe[]>(snap.InertiaDist, distributions[2].value);
+            if (snap.RadiusDist != null)
+                distributions[3] = new EditableValue<Keyframe[]>(snap.RadiusDist, distributions[3].value);
+            if (snap.StiffnessDist != null)
+                distributions[4] = new EditableValue<Keyframe[]>(snap.StiffnessDist, distributions[4].value);
+            baseValues[0] = new EditableValue<float>(snap.Damping, baseValues[0].value);
+            baseValues[1] = new EditableValue<float>(snap.Elasticity, baseValues[1].value);
+            baseValues[2] = new EditableValue<float>(snap.Inertia, baseValues[2].value);
+            baseValues[3] = new EditableValue<float>(snap.Radius, baseValues[3].value);
+            baseValues[4] = new EditableValue<float>(snap.Stiffness, baseValues[4].value);
+            weight = new EditableValue<float>(snap.Weight, weight.value);
+            freezeAxis = new EditableValue<DynamicBone.FreezeAxis>(snap.FreezeAxis, freezeAxis.value);
+        }
+
         internal void ReferInitialsToDynamicBone(DynamicBone db)
         {
             DBDE.Logger.LogVerbose($"Referring initials to Dynamic Bone | Location: {db.transform.GetFullPath()} Root: {db.m_Root.GetFullPath()}");
-            
-            Keyframe[] DE0frames = db?.m_DampingDistrib == null ? GetDefaultCurveKeyframes() : db.m_DampingDistrib.keys.Length >= 2 ? db.m_DampingDistrib.keys : GetDefaultCurveKeyframes();
+            var snap = NativeSnapshot.TryGet(db);
+            if (snap == null)
+            {
+                // No native snapshot -> no edit baseline. Keep the bone's current
+                // values verbatim as unedited values; never zero or modify them.
+                var def = GetDefaultCurveKeyframes();
+                for (int i = 0; i < 5; i++)
+                    distributions[i] = new EditableValue<Keyframe[]>(def);
+                baseValues[0] = new EditableValue<float>(db.m_Damping);
+                baseValues[1] = new EditableValue<float>(db.m_Elasticity);
+                baseValues[2] = new EditableValue<float>(db.m_Inert);
+                baseValues[3] = new EditableValue<float>(db.m_Radius);
+                baseValues[4] = new EditableValue<float>(db.m_Stiffness);
+                gravity = new EditableValue<Vector3>(db.m_Gravity);
+                force = new EditableValue<Vector3>(db.m_Force);
+                endOffset = new EditableValue<Vector3>(db.m_EndOffset);
+                weight = new EditableValue<float>(db.m_Weight);
+                freezeAxis = new EditableValue<DynamicBone.FreezeAxis>(db.m_FreezeAxis);
+                notRolls = new EditableList<string>(db.m_notRolls.IsNullOrEmpty() ? new List<string>() : db.m_notRolls.Select(t => db.m_Root.GetPathToChild(t)).Where(t => !t.IsNullOrEmpty()));
+                Exclusions = new EditableList<string>(db.m_Exclusions.IsNullOrEmpty() ? new List<string>() : db.m_Exclusions.Select(t => db.m_Root.GetPathToChild(t)).Where(t => !t.IsNullOrEmpty()));
+                return;
+            }
+            Keyframe[] DE0frames = snap.DampingDist != null ? snap.DampingDist : GetDefaultCurveKeyframes();
             distributions[0] = new EditableValue<Keyframe[]>(DE0frames, distributions[0].IsEdited ? distributions[0] : DE0frames);
             DBDE.Logger.LogVerbose($"  > Damping distribution: {distributions[0].initialValue}");
-            Keyframe[] DE1frames = db?.m_ElasticityDistrib == null ? GetDefaultCurveKeyframes() : db.m_ElasticityDistrib.keys.Length >= 2 ? db.m_ElasticityDistrib.keys : GetDefaultCurveKeyframes();
+            Keyframe[] DE1frames = snap.ElasticityDist != null ? snap.ElasticityDist : GetDefaultCurveKeyframes();
             distributions[1] = new EditableValue<Keyframe[]>(DE1frames, distributions[1].IsEdited ? distributions[1] : DE1frames);
             DBDE.Logger.LogVerbose($"  > Elasticity distribution: {distributions[1].initialValue}");
-            Keyframe[] DE2frames = db?.m_InertDistrib == null ? GetDefaultCurveKeyframes() : db.m_InertDistrib.keys.Length >= 2 ? db.m_InertDistrib.keys : GetDefaultCurveKeyframes();
+            Keyframe[] DE2frames = snap.InertiaDist != null ? snap.InertiaDist : GetDefaultCurveKeyframes();
             distributions[2] = new EditableValue<Keyframe[]>(DE2frames, distributions[2].IsEdited ? distributions[2] : DE2frames);
             DBDE.Logger.LogVerbose($"  > Inertia distribution: {distributions[2].initialValue}");
-            Keyframe[] DE3frames = db?.m_RadiusDistrib == null ? GetDefaultCurveKeyframes() : db.m_RadiusDistrib.keys.Length >= 2 ? db.m_RadiusDistrib.keys : GetDefaultCurveKeyframes();
+            Keyframe[] DE3frames = snap.RadiusDist != null ? snap.RadiusDist : GetDefaultCurveKeyframes();
             distributions[3] = new EditableValue<Keyframe[]>(DE3frames, distributions[3].IsEdited ? distributions[3] : DE3frames);
             DBDE.Logger.LogVerbose($"  > Stiffness distribution: {distributions[3].initialValue}");
-            Keyframe[] DE4frames = db?.m_StiffnessDistrib == null ? GetDefaultCurveKeyframes() : db.m_StiffnessDistrib.keys.Length >= 2 ? db.m_StiffnessDistrib.keys : GetDefaultCurveKeyframes();
+            Keyframe[] DE4frames = snap.StiffnessDist != null ? snap.StiffnessDist : GetDefaultCurveKeyframes();
             distributions[4] = new EditableValue<Keyframe[]>(DE4frames, distributions[4].IsEdited ? distributions[4] : DE4frames);
             DBDE.Logger.LogVerbose($"  > Stiffness distribution: {distributions[4].initialValue}");
 
-            baseValues[0] = new EditableValue<float>(db.m_Damping, baseValues[0].IsEdited ? baseValues[0] : db.m_Damping);
+            float native0 = snap.Damping;
+            baseValues[0] = new EditableValue<float>(native0, baseValues[0].IsEdited ? baseValues[0] : native0);
             DBDE.Logger.LogVerbose($"  > Damping: {baseValues[0].initialValue}");
-            baseValues[1] = new EditableValue<float>(db.m_Elasticity, baseValues[1].IsEdited ? baseValues[1] : db.m_Elasticity);
+            float native1 = snap.Elasticity;
+            baseValues[1] = new EditableValue<float>(native1, baseValues[1].IsEdited ? baseValues[1] : native1);
             DBDE.Logger.LogVerbose($"  > Elasticity: {baseValues[1].initialValue}");
-            baseValues[2] = new EditableValue<float>(db.m_Inert, baseValues[2].IsEdited ? baseValues[2] : db.m_Inert);
+            float native2 = snap.Inertia;
+            baseValues[2] = new EditableValue<float>(native2, baseValues[2].IsEdited ? baseValues[2] : native2);
             DBDE.Logger.LogVerbose($"  > Inertia: {baseValues[2].initialValue}");
-            baseValues[3] = new EditableValue<float>(db.m_Radius, baseValues[3].IsEdited ? baseValues[3] : db.m_Radius);
+            float native3 = snap.Radius;
+            baseValues[3] = new EditableValue<float>(native3, baseValues[3].IsEdited ? baseValues[3] : native3);
             DBDE.Logger.LogVerbose($"  > Radius: {baseValues[3].initialValue}");
-            baseValues[4] = new EditableValue<float>(db.m_Stiffness, baseValues[4].IsEdited ? baseValues[4] : db.m_Stiffness);
+            float native4 = snap.Stiffness;
+            baseValues[4] = new EditableValue<float>(native4, baseValues[4].IsEdited ? baseValues[4] : native4);
             DBDE.Logger.LogVerbose($"  > Stiffness: {baseValues[4].initialValue}");
 
             gravity = new EditableValue<Vector3>(db.m_Gravity, gravity.IsEdited ? gravity : db.m_Gravity);
             DBDE.Logger.LogVerbose($"  > Gravity: {gravity.initialValue}");
-            force = new EditableValue<Vector3>(db.m_Force, force.IsEdited ? force : db.m_Force);
+            Vector3 forceInitial = _loadedFromCard ? force.initialValue : db.m_Force;
+            force = new EditableValue<Vector3>(forceInitial, force.IsEdited ? force : forceInitial);
             DBDE.Logger.LogVerbose($"  > Force: {force.initialValue}");
             endOffset = new EditableValue<Vector3>(db.m_EndOffset, endOffset.IsEdited ? endOffset : db.m_EndOffset);
             DBDE.Logger.LogVerbose($"  > endOffset: {endOffset.initialValue}");
@@ -600,8 +669,30 @@ namespace DynamicBoneDistributionEditor
 
         public byte[] SerialiseAll()
         {
-            // still serialise as List<byte[]> put only add the Serialised edit.
-            return MessagePackSerializer.Serialize(new List<byte[]>{MessagePackSerializer.Serialize(new SerialisedEdit(this))});
+            return SparseEdit.Serialise(this);
+        }
+
+        /// <summary>
+        /// Load a NEW-FORMAT edit (sparse edited fields, or legacy full SerialisedEdit)
+        /// on top of the runtime NativeSnapshot baseline.
+        /// </summary>
+        public static DBDEDynamicBoneEdit FromNewFormat(Func<List<DynamicBone>> accessorFunction,
+            EditHolder belongsTo, byte[] blob, DynamicBoneData DBE = null)
+        {
+            // Capture the exact DynamicBone instances this edit will resolve, before
+            // any ApplyAll() writes card values onto them. Capturing by slot alone can
+            // miss instances created/reparented by AAAPK, leaving Initial == current
+            // and making every parameter edit appear unedited (white).
+            var bones = accessorFunction();
+            if (bones != null)
+                for (int i = 0; i < bones.Count; i++)
+                    NativeSnapshot.Capture(bones[i]);
+            var edit = new DBDEDynamicBoneEdit(accessorFunction, belongsTo, (byte[])null, DBE);
+            SparseEdit.Apply(edit, blob);
+            edit.ApplyNativeSnapshot();
+            edit.ApplyAll();
+            edit.ApplyNotRollsAndExclusions();
+            return edit;
         }
 
         private static byte[] SerialiseEditableVector(EditableValue<Vector3> editableValue)
@@ -625,6 +716,11 @@ namespace DynamicBoneDistributionEditor
         }
 
         public bool IsEdited()
+        {
+            return HasValueDifference();
+        }
+
+        internal bool HasValueDifference()
 		{
 			if (distributions.Any(d => d.IsEdited))
             {
@@ -672,6 +768,7 @@ namespace DynamicBoneDistributionEditor
             db.ResetParticlesPosition(); // reset particle positions so that all particles are in their initial positions
             db.ApplyParticlesToTransforms(); // apply the reset particle positions to all transforms
             db.SetupParticles(); // ReSetup; this also sets the initial positions of the particles, hence the above
+            ParticleChainIntegrity.Prune(db); // drop particles absorbed from A12/AAAPK child accessories
             ReferMultiBoneFixToDynamicBone(db);
             MultiBoneFix(); // copy new values to other DynamicBones.
             DBDE.Logger.LogVerbose($"[{GetButtonName()}] Finished ReSetup");
