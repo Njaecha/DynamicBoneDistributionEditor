@@ -114,13 +114,44 @@ namespace DynamicBoneDistributionEditor
             Camera.main.GetOrAddComponent<DBDEGizmoController>();
         }
 
+        private static int CompareEditsByAccessorySlot(DBDEDynamicBoneEdit a, DBDEDynamicBoneEdit b)
+        {
+            int slotA = int.MaxValue, slotB = int.MaxValue;
+            string nameA = "", nameB = "";
+            if (a != null)
+            {
+                if (a.ReidentificationData is KeyValuePair<int, string>)
+                {
+                    var kv = (KeyValuePair<int, string>)a.ReidentificationData;
+                    slotA = kv.Key; nameA = kv.Value;
+                }
+                else if (a.ReidentificationData is string) nameA = (string)a.ReidentificationData;
+            }
+            if (b != null)
+            {
+                if (b.ReidentificationData is KeyValuePair<int, string>)
+                {
+                    var kv = (KeyValuePair<int, string>)b.ReidentificationData;
+                    slotB = kv.Key; nameB = kv.Value;
+                }
+                else if (b.ReidentificationData is string) nameB = (string)b.ReidentificationData;
+            }
+            int cmp = slotA.CompareTo(slotB);
+            return cmp != 0 ? cmp : string.Compare(nameA, nameB, StringComparison.Ordinal);
+        }
+
         /// <summary>
         /// Opens the UI. Pass a Func that returns a list of the bones that should be editable.
         /// </summary>
         /// <param name="DBDEGetter"></param>
         public void Open(Func<List<DBDEDynamicBoneEdit>> DBDEGetter, Action RefreshBoneList)
         {
-            this.DBDEGetter = DBDEGetter;
+            this.DBDEGetter = () =>
+            {
+                var list = DBDEGetter.Invoke();
+                if (list != null) list.Sort(CompareEditsByAccessorySlot);
+                return list;
+            };
             this.RefreshBoneList = RefreshBoneList;
             SetCurrentRightSide(0);
         }
@@ -267,7 +298,8 @@ namespace DynamicBoneDistributionEditor
             DynamicBone db = Editing.PrimaryDynamicBone;
             if (!db)
             {
-                RefreshBoneList.Invoke();
+                // Real edits are kept even while their DynamicBone is temporarily unresolved;
+                // do not trigger a refresh loop here.
                 return;
             }
             currentIndex = boneIndex;
