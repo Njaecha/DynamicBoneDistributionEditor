@@ -72,9 +72,10 @@ namespace DynamicBoneDistributionEditor
                             }
                             else
                             {
-                                SerialisedEdit sEdit = MessagePackSerializer.Deserialize<SerialisedEdit>(sEditL.First());
                                 DBDE.Logger.LogVerbose($"Loading Scene Edit for {oci.treeNodeObject.textName} index {num} | NEW FORMAT");
-                                DistributionEdits[newKey].Add(new DBDEDynamicBoneEdit(() => GetDynamicBone(newKey, num),  new DBDEDynamicBoneEdit.EditHolder(oci), sEdit) { ReidentificationData = newKey });
+                                var edit = DBDEDynamicBoneEdit.FromNewFormat(() => GetDynamicBone(newKey, num), new DBDEDynamicBoneEdit.EditHolder(oci), sEditL.First());
+                                edit.ReidentificationData = newKey;
+                                DistributionEdits[newKey].Add(edit);
                             }
                         }
                     }
