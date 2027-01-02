@@ -669,7 +669,7 @@ namespace DynamicBoneDistributionEditor
                         if (DBE_Data != null) // If DBE Data available
                         {
                             // find DynamicBoneData for this accessory
-                            List<DynamicBoneData> searchResults = DBE_Data.FindAll(data => outfit == data.CoordinateIndex && x.Key.Key == data.Slot && x.Key.Value.EndsWith(data.BoneName));
+                            List<DynamicBoneData> searchResults = DBE_Data.FindAll(data => (outfitLoad || outfit == data.CoordinateIndex) && x.Key.Key == data.Slot && x.Key.Value.EndsWith(data.BoneName));
                             // warn if multiple things found
                             if (!searchResults.IsNullOrEmpty() && searchResults.Count > 1) DBDE.Logger.LogWarning($"Found multiple DynamicBoneData saved on the card that match Outfit={outfit} Slot={x.Key.Key} BoneName={x.Key.Value.Split('/').Last()}. Using first entry.");
                             
@@ -700,7 +700,7 @@ namespace DynamicBoneDistributionEditor
                 if (!DBE_Data.IsNullOrEmpty()) // if DBE data still contains entries that haven't been loaded together with DBDE data, create Edits for them
                 {
                     DBDE.Logger.LogVerbose("Loading DBE Data");
-                    foreach (var data in DBE_Data.Where(data => data.CoordinateIndex == outfit))
+                    foreach (var data in DBE_Data.Where(data => outfitLoad || data.CoordinateIndex == outfit))
                     {
                         // try to find the bone that DynamicBoneEditor meant
                         List<DynamicBone> foundDBs = ChaControl.GetAccessoryComponent(data.Slot)?.GetComponentsInChildren<DynamicBone>(true)?.ToList().FindAll(db => db.m_Root && db.m_Root.name == data.BoneName);
@@ -1059,11 +1059,10 @@ namespace DynamicBoneDistributionEditor
             }
 
 
-            // == remove only untouched placeholders whose dynamic bones could not be found anymore.
-            // Real edits must never be deleted at runtime: a temporarily unresolved DynamicBone
-            // during a coordinate switch is not a removed accessory.
+            // == remove entries whose DynamicBones no longer resolve in the loaded outfit.
+            // RefreshBoneList only runs once IsLoading is false (outfit instantiated); keeping
+            // edited entries with dead bones leaves unusable "Slot N - *" rows in the UI.
             if (removeDeadOnes) DistributionEdits[outfit].RemoveAll(a => {
-                if (a.IsEdited()) return false;
                 if (a.DynamicBones.IsNullOrEmpty() || a.DynamicBones.All(d => !d))
                 {
                     string print = "";
