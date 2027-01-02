@@ -331,7 +331,7 @@ namespace DynamicBoneDistributionEditor
 
             if (data != null && data.data.TryGetValue("NonAccessoryBonesActive", out object nonAccessoryBonesActive))
             {
-                NonAccessoryBonesActive.Add(ChaControl.fileStatus.coordinateType, (bool)nonAccessoryBonesActive);
+                NonAccessoryBonesActive[ChaControl.fileStatus.coordinateType] = (bool)nonAccessoryBonesActive;
             }
 
             List<KeyValuePair<string, byte[]>> normalEdits = null;
